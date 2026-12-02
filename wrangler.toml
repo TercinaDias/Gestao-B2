@@ -1,0 +1,9 @@
+# Gestão B2 · configuração do Cloudflare (um único Worker + banco D1)
+name = "gestao-b2"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gestao-b2"
+database_id = "9febf9e1-c7b3-431d-a1fa-d79feb40e775"
