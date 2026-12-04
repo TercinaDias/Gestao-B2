@@ -144,6 +144,18 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:0}
 .gb.good{background:var(--good)}.gb.warn{background:var(--warn)}.gb.mute{background:var(--bar-mute)}.gb.bad{background:var(--bad)}
 .gb i{position:absolute;left:0;top:0;bottom:0;background:rgba(0,0,0,.28);border-radius:5px 0 0 5px}
 .gb span{position:relative}
+.plist{display:grid;gap:3px;font-size:13px}.plist .pill{margin-left:4px}
+.gnu{position:absolute;top:30px;bottom:0;z-index:0;pointer-events:none}
+.gnu.we{background:rgba(120,130,140,.14)}.gnu.fo{background:rgba(184,58,45,.18)}.gnu.fe{background:rgba(224,165,58,.22)}
+.gantt .gr>*{position:relative;z-index:1}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
+.cal .ch{font-size:11px;color:var(--mute);text-align:center;padding:2px}
+.cal .cd{min-height:54px;padding:4px 5px;border:1px solid var(--line);border-radius:6px;font-size:13px;background:var(--surface,transparent);overflow:hidden}
+.cal .cd small{display:block;font-size:10px;line-height:1.15;margin-top:2px}
+.cal .cd.we{background:var(--mute-bg)}.cal .cd.fo{background:var(--bad-bg);color:var(--bad)}.cal .cd.fe{background:var(--warn-bg);color:var(--warn)}
+.cal .cd.out{opacity:.4}.cal .cd.hj{outline:2px solid var(--accent)}
+.rem{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;border-left:4px solid var(--warn);background:var(--warn-bg);color:var(--warn)}
+.rem.bad{border-left-color:var(--bad);background:var(--bad-bg);color:var(--bad)}.rem.good{border-left-color:var(--good);background:var(--good-bg);color:var(--good)}
 .gtoday{position:absolute;top:0;bottom:0;width:2px;background:var(--bad);z-index:1;pointer-events:none}
 .bars{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;align-items:end;height:170px}
 .bars>div{display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end;min-width:0}
@@ -224,17 +236,53 @@ function limpaNomes(){
 const sel=(o,cur)=>o.map(([v,t])=>`<option value="${esc(v)}" ${String(cur)===String(v)?'selected':''}>${esc(t)}</option>`).join('');
 const P=s=>s&&String(s).trim()?s:'[preencher]';
 const num0=x=>+x||0;
-function isUtil(s){const d=new Date(s+'T12:00:00').getDay();return d!==0&&d!==6}
-function proxUtil(s){while(!isUtil(s))s=add(s,1);return s}
-function addUteis(s,n){let d=proxUtil(s);while(n>0){d=proxUtil(add(d,1));n--}return d}
-function diasUteis(a,b){let n=0,d=a;while(d<=b){if(isUtil(d))n++;d=add(d,1)}return n}
+/* ===== calendário útil: fins de semana, feriados, férias e dias não úteis ===== */
+const CAL={ref:null,o:null,v:0,vv:-1,nao:new Map(),fer:{},sab:false};
+function calTouch(){CAL.v++}
+function calObj(){const o=db.office;if(!o.calendario||typeof o.calendario!=='object')o.calendario={feriados:[],ferias:[]};if(!Array.isArray(o.calendario.feriados))o.calendario.feriados=[];if(!Array.isArray(o.calendario.ferias))o.calendario.ferias=[];return o.calendario}
+function calData(){
+ const o=db.office||{},c=o.calendario;
+ if(CAL.ref===c&&CAL.o===o&&CAL.vv===CAL.v)return CAL;
+ CAL.ref=c;CAL.o=o;CAL.vv=CAL.v;CAL.nao=new Map();CAL.fer={};CAL.sab=!!o.calSab;
+ const cal=c||{};
+ (cal.feriados||[]).forEach(f=>{if(!f||!f.data)return;const fim=f.ate&&f.ate>f.data?f.ate:f.data;let d=f.data,n=0;while(d<=fim&&n<62){if(!CAL.nao.has(d))CAL.nao.set(d,{nome:f.nome||'Dia não útil',tipo:f.tipo||'Dia não útil'});d=add(d,1);n++}});
+ (cal.ferias||[]).forEach(f=>{
+  if(!f||!f.inicio)return;const fim=f.fim&&f.fim>f.inicio?f.fim:f.inicio;
+  if(!f.teamId){let d=f.inicio,n=0;while(d<=fim&&n<120){if(!CAL.nao.has(d))CAL.nao.set(d,{nome:f.desc||'Férias coletivas',tipo:'Férias coletivas'});d=add(d,1);n++}}
+  else(CAL.fer[f.teamId]=CAL.fer[f.teamId]||[]).push([f.inicio,fim,f.desc||'Férias']);
+ });
+ return CAL;
+}
+function isUtil(s,resp){
+ const d=new Date(s+'T12:00:00').getDay(),C=calData();
+ if(d===0||(d===6&&!C.sab))return false;
+ if(C.nao.has(s))return false;
+ const fr=resp&&C.fer[resp];if(fr)for(const r of fr)if(s>=r[0]&&s<=r[1])return false;
+ return true;
+}
+function diaInfo(s,resp){
+ const d=new Date(s+'T12:00:00').getDay(),C=calData();
+ if(d===0)return {u:false,m:'Domingo',k:'we'};
+ if(d===6&&!C.sab)return {u:false,m:'Sábado',k:'we'};
+ const h=C.nao.get(s);if(h)return {u:false,m:h.nome,k:/Férias/.test(h.tipo)?'fe':'fo'};
+ const fr=resp&&C.fer[resp];if(fr){const r=fr.find(x=>s>=x[0]&&s<=x[1]);if(r)return {u:false,m:r[2]+' · '+(byId(db.team,resp)?.nome||''),k:'fe'}}
+ return {u:true,m:'',k:''};
+}
+function proxUtil(s,resp){let n=0;while(!isUtil(s,resp)&&n<800){s=add(s,1);n++}return s}
+function addUteis(s,n,resp){let d=proxUtil(s,resp);while(n>0){d=proxUtil(add(d,1),resp);n--}return d}
+function diasUteis(a,b,resp){let n=0,d=a;while(d<=b){if(isUtil(d,resp))n++;d=add(d,1)}return n}
+function pascoa(y){const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mes=Math.floor((h+l-7*m+114)/31),dia=((h+l-7*m+114)%31)+1;return `${y}-${String(mes).padStart(2,'0')}-${String(dia).padStart(2,'0')}`}
+function feriadosNac(y){
+ const P=pascoa(y),F=(m,d,nome)=>({data:`${y}-${m}-${d}`,nome,tipo:'Feriado nacional'}),PF=(d,nome)=>({data:d,nome,tipo:'Ponto facultativo'});
+ return [F('01','01','Confraternização Universal'),PF(add(P,-48),'Carnaval (segunda-feira)'),PF(add(P,-47),'Carnaval (terça-feira)'),{data:add(P,-2),nome:'Sexta-feira Santa',tipo:'Feriado nacional'},F('04','21','Tiradentes'),F('05','01','Dia do Trabalho'),PF(add(P,60),'Corpus Christi'),F('09','07','Independência do Brasil'),F('10','12','Nossa Senhora Aparecida'),F('11','02','Finados'),F('11','15','Proclamação da República'),F('11','20','Consciência Negra'),F('12','25','Natal')];
+}
 function horasDia(id){return num0(byId(db.team,id)?.carga||40)/5}
 function cargaPrev(resp,ini,fim,ign){
- const cap=Math.max(1,diasUteis(ini,fim))*horasDia(resp);let plan=0;
+ const cap=Math.max(1,diasUteis(ini,fim,resp))*horasDia(resp);let plan=0;
  db.tasks.forEach(t=>{
   if(t.id===ign||t.resp!==resp||t.status==='Concluída'||!t.horas)return;
-  const a=t.inicio||t.data,b=t.data,tot=Math.max(1,diasUteis(a,b)),os=a>ini?a:ini,oe=b<fim?b:fim;
-  if(os>oe)return;plan+=t.horas*diasUteis(os,oe)/tot;});
+  const a=t.inicio||t.data,b=t.data,tot=Math.max(1,diasUteis(a,b,resp)),os=a>ini?a:ini,oe=b<fim?b:fim;
+  if(os>oe)return;plan+=t.horas*diasUteis(os,oe,resp)/tot;});
  return {cap,plan};
 }
 function custoMes(t){return num0(t.base)*(1+(num0(t.encargos)+num0(t.provisoes))/100)+num0(t.ajuda)+num0(t.vt)+num0(t.va)+num0(t.saude)+num0(t.outros)}
@@ -279,14 +327,14 @@ function seed(){
  T('p1','Fechar medições do projeto executivo','t2',3);T('p2','Renderizações de fachada','t3',4);T('','Fechamento mensal de horas','t1',6);
  T('p1','Detalhar marcenaria da cozinha','t3',9);T('p4','Reunião de kick-off','t1',10);T('p1','Protocolar projeto na prefeitura','t4',18);
  T('p1','Aprovar orçamento de marcenaria','t3',25);T('p4','Entrega do estudo preliminar','t1',40);T('p4','Enviar proposta ao cliente','t1',-6,'Concluída');
- const folha=Math.round(sum(d.team,custoMes));
  const F=(tipo,desc,p,valor,a,pago)=>d.finance.push({id:uid(),tipo,desc,projectId:p,valor,venc:add(today,a),pago:!!pago});
  F('receber','Entrada','p1',10500,-60,1);F('receber','Parcela 2/4','p1',10500,-15,1);F('receber','Parcela 3/4','p1',10500,15);F('receber','Parcela 4/4','p1',10500,45);
  F('receber','Entrada','p2',27000,-35,1);F('receber','Parcela 2/5','p2',27000,5);F('receber','Parcela 3/5','p2',27000,40);F('receber','Parcela 4/5','p2',27000,75);F('receber','Parcela 5/5','p2',27000,110);
  F('receber','Entrada','p3',6200,-140,1);F('receber','Parcela 2/3','p3',6200,-80,1);F('receber','Parcela 3/3','p3',6100,-25);
  F('receber','Sinal','p4',6000,10);
- F('pagar','Aluguel do escritório','',4800,7);F('pagar','Folha de pagamento','',folha,7);F('pagar','Licenças de software CAD','',890,3);
- F('pagar','Plotagem e impressões','p2',640,12);F('pagar','Impostos (DAS)','',3200,14);F('pagar','Aluguel do escritório','',4800,37);F('pagar','Folha de pagamento','',folha,37);
+ F('pagar','Aluguel do escritório','',4800,7);F('pagar','Licenças de software CAD','',890,3);
+ F('pagar','Plotagem e impressões','p2',640,12);F('pagar','Impostos (DAS)','',3200,14);F('pagar','Aluguel do escritório','',4800,37);
+ {const se={};folhaParts(d.team).filter(x=>x.v>0).forEach(x=>{se[x.k]=uid();[7,37].forEach(a=>d.finance.push({id:uid(),tipo:'pagar',desc:x.desc,projectId:'',valor:Math.round(x.v),venc:add(today,a),pago:false,cat:'folha',serie:se[x.k],rec:'recorrente'}))})}
  const H=(p,ini,n,step,ids)=>{for(let i=0;i<n;i++){const dd=add(today,ini+Math.floor(i*step));if(dd>today)break;d.hours.push({id:uid(),projectId:p,teamId:ids[i%ids.length],data:dd,horas:3+((i*7)%5),desc:''})}};
  H('p1',-70,46,1.5,['t1','t2','t4']);H('p2',-40,100,.4,['t1','t2','t3']);H('p3',-150,28,4.5,['t1','t3']);
  return d;
@@ -337,6 +385,18 @@ const empty=t=>`<div class="empty">${t}</div>`;
 function toast(m){const t=$('#toast');t.textContent=m;t.className='show';clearTimeout(toast.t);toast.t=setTimeout(()=>{t.className=''},3000)}
 
 /* ============ painel ============ */
+function lembreteHoras(){
+ const me=meTeam();
+ if(!me)return `<div class="card rem" role="status"><div><b>Apontamento de horas</b><div class="sub">Seu acesso ainda não está vinculado a um colaborador, por isso não consigo conferir seus apontamentos. Peça ao administrador para vincular.</div></div></div>`;
+ const mine=db.hours.filter(h=>h.teamId===me),has=new Set(mine.map(h=>h.data)),first=mine.map(h=>h.data).sort()[0]||today;
+ const ini=first>add(today,-6)?first:add(today,-6),falt=[];
+ for(let d=ini;d<today;d=add(d,1)){if(isUtil(d,me)&&!has.has(d))falt.push(d)}
+ const hoje=isUtil(today,me)&&!has.has(today),sex=new Date(today+'T12:00:00').getDay()===5;
+ const btn='<button class="btn" data-act="go" data-to="horas">Apontar horas</button>';
+ if(falt.length)return `<div class="card rem bad" role="alert"><div><b>Lembrete: faltam apontamentos de horas</b><div class="sub" style="color:inherit">Você não registrou horas em ${falt.length} ${falt.length>1?'dias úteis':'dia útil'}: ${falt.map(d=>dt(d).slice(0,5)).join(', ')}${hoje?' e hoje':''}. Complete o quanto antes para o fechamento.</div></div>${btn}</div>`;
+ if(hoje)return `<div class="card rem" role="status"><div><b>Lembrete: registre as horas de hoje</b><div class="sub" style="color:inherit">${sex?'Hoje é sexta-feira: feche a semana com todos os apontamentos em dia.':'Faça o apontamento ao fim do expediente para não acumular.'}</div></div>${btn}</div>`;
+ return `<div class="card rem good" role="status"><div><b>Apontamentos em dia</b><div class="sub" style="color:inherit">Você já registrou as horas dos últimos dias úteis.</div></div></div>`;
+}
 function v_painel(){
  const per=S.periodo,ok=d=>per==='all'||(d>=add(today,-per)&&d<=today),pr=db.projects;
  const cad=pr.filter(p=>ok(p.criado)).length,and=pr.filter(p=>p.status==='Em andamento'),fin=pr.filter(p=>p.status==='Finalizado'&&ok(p.concluidoEm||p.fim)).length;
@@ -348,6 +408,7 @@ function v_painel(){
  const lbl={30:'últimos 30 dias',90:'últimos 90 dias',365:'últimos 12 meses',all:'todo o período'}[per];
  return head('Painel',new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}),
   `<label>Período<select data-bind="S.periodo" data-render>${sel([['30','Últimos 30 dias'],['90','Últimos 90 dias'],['365','Últimos 12 meses'],['all','Tudo']],per)}</select></label>`)+
+ (adm()?'':lembreteHoras())+
  `<div class="grid g4">
   <div class="tile"><span>Projetos cadastrados</span><b>${cad}</b><small>${lbl}</small></div>
   <div class="tile"><span>Em andamento</span><b>${and.length}</b><small>agora</small></div>
@@ -365,9 +426,13 @@ function v_painel(){
 }
 
 /* ============ cadastros ============ */
+function projList(cid){
+ const l=db.projects.filter(p=>p.clientId===cid).sort(cmpNome);
+ return l.length?`<div class="plist">${l.map(p=>`<div>${esc(p.nome)} ${pill(p.status)}</div>`).join('')}</div>`:'<span class="sub">Nenhum projeto</span>';
+}
 function v_clientes(){
  return head('Clientes','Dados usados para preencher propostas, contratos e recibos.',`<button class="btn" data-act="new" data-ent="clients">Novo cliente</button>`)+
- `<div class="card tw"><table><thead><tr><th>Nome</th><th>Documento</th><th>Contato</th><th>Endereço</th><th class="n">Projetos</th><th></th></tr></thead><tbody>${[...db.clients].sort(cmpNome).map(c=>`<tr><td><b>${esc(c.nome)}</b><div class="sub">${c.tipo==='PJ'?'Pessoa jurídica':'Pessoa física'}</div></td><td class="mono">${esc(c.doc)}</td><td>${esc(c.email)}<div class="sub">${esc(c.tel)}</div></td><td>${esc(c.endereco)}</td><td class="n">${db.projects.filter(p=>p.clientId===c.id).length}</td><td class="acts">${acts('clients',c.id)}</td></tr>`).join('')||`<tr><td colspan="6">${empty('Nenhum cliente cadastrado.')}</td></tr>`}</tbody></table></div>`;
+ `<div class="card tw"><table><thead><tr><th>Nome</th><th>Documento</th><th>Contato</th><th>Endereço</th><th>Projetos</th><th></th></tr></thead><tbody>${[...db.clients].sort(cmpNome).map(c=>`<tr><td><b>${esc(c.nome)}</b><div class="sub">${c.tipo==='PJ'?'Pessoa jurídica':'Pessoa física'}</div></td><td class="mono">${esc(c.doc)}</td><td>${esc(c.email)}<div class="sub">${esc(c.tel)}</div></td><td>${esc(c.endereco)}</td><td>${projList(c.id)}</td><td class="acts">${acts('clients',c.id)}</td></tr>`).join('')||`<tr><td colspan="6">${empty('Nenhum cliente cadastrado.')}</td></tr>`}</tbody></table></div>`;
 }
 function escChips(p){
  const l=p.escopo||[];if(!l.length)return '<div class="sub">Escopo não definido</div>';
@@ -383,12 +448,12 @@ function gerarEscopo(pid){
  const falta=ESC.filter(s=>(p.escopo||[]).includes(s.id)&&!db.deliv.some(d=>d.projectId===pid&&d.escopoId===s.id));
  if(!falta.length)return {d:0,t:0,atraso:0};
  const resp0=p.resp||db.team[0]?.id||'',curOf={};
- const start=r=>{if(curOf[r]===undefined){const u=db.deliv.filter(d=>d.projectId===pid&&d.escopoId&&d.resp===r).map(d=>d.fim).sort().pop();curOf[r]=proxUtil(u&&add(u,1)>p.inicio?add(u,1):p.inicio)}return curOf[r]};
+ const start=r=>{if(curOf[r]===undefined){const u=db.deliv.filter(d=>d.projectId===pid&&d.escopoId&&d.resp===r).map(d=>d.fim).sort().pop();curOf[r]=proxUtil(u&&add(u,1)>p.inicio?add(u,1):p.inicio,r)}return curOf[r]};
  let fimG='';
  falta.forEach(s=>{
   const r=(p.respEsc&&p.respEsc[s.id]&&byId(db.team,p.respEsc[s.id]))?p.respEsc[s.id]:resp0;
-  const hh=p.horasEsc&&p.horasEsc[s.id]!==undefined?num0(p.horasEsc[s.id]):escH(s,p.area),ini=start(r),fim=addUteis(ini,Math.max(1,Math.ceil(hh/horasDia(r)))-1);
-  curOf[r]=proxUtil(add(fim,1));fimG=fim>fimG?fim:fimG;
+  const hh=p.horasEsc&&p.horasEsc[s.id]!==undefined?num0(p.horasEsc[s.id]):escH(s,p.area),ini=start(r),fim=addUteis(ini,Math.max(1,Math.ceil(hh/horasDia(r)))-1,r);
+  curOf[r]=proxUtil(add(fim,1),r);fimG=fim>fimG?fim:fimG;
   db.deliv.push({id:uid(),projectId:pid,escopoId:s.id,nome:s.n,fase:s.g,inicio:ini,fim,resp:r,status:'Pendente',horas:hh});
   db.tasks.push({id:uid(),projectId:pid,titulo:'Elaborar: '+s.n,escopoId:s.id,resp:r,inicio:ini,data:fim,horas:hh,status:'A fazer'});});
  return {d:falta.length,t:falta.length,atraso:fimG>p.fim?diff(p.fim,fimG):0};
@@ -396,8 +461,8 @@ function gerarEscopo(pid){
 function reprogramar(pid){
  const p=byId(db.projects,pid),R={mov:0,novos:0,atraso:0};
  if(!p||!(p.escopo||[]).length)return R;
- const resp0=p.resp||db.team[0]?.id||'',base=proxUtil(p.inicio>today?p.inicio:today),curOf={};
- const cur=r=>curOf[r]===undefined?base:curOf[r];
+ const resp0=p.resp||db.team[0]?.id||'',base=p.inicio>today?p.inicio:today,curOf={};
+ const cur=r=>curOf[r]===undefined?proxUtil(base,r):curOf[r];
  const dl=db.deliv.filter(d=>d.projectId===pid&&d.escopoId&&p.escopo.includes(d.escopoId)).sort((a,b)=>a.inicio.localeCompare(b.inicio));
  const have=new Set(dl.map(d=>d.escopoId)),novos=ESC.filter(s=>p.escopo.includes(s.id)&&!have.has(s.id));
  const feito=d=>d.status==='Entregue'||d.status==='Aprovado';
@@ -408,16 +473,16 @@ function reprogramar(pid){
   const t=taskOf(d);if(feito(d)||(t&&t.status==='Concluída'))return;
   const hh=hOf(d.escopoId),r=t?.resp||d.resp||resp0,hd=horasDia(r);
   const emAnd=(['Em andamento','Em revisão'].includes(d.status)||(t&&['Em andamento','Em revisão'].includes(t.status)))&&d.inicio<=today;
-  const ini=emAnd?d.inicio:cur(r);let fim=addUteis(ini,Math.max(1,Math.ceil(hh/hd))-1);
-  if(emAnd&&fim<today)fim=proxUtil(today);
+  const ini=emAnd?d.inicio:cur(r);let fim=addUteis(ini,Math.max(1,Math.ceil(hh/hd))-1,r);
+  if(emAnd&&fim<today)fim=proxUtil(today,r);
   d.inicio=ini;d.fim=fim;d.horas=hh;
   if(t){t.inicio=ini;t.data=fim;t.horas=hh;t.escopoId=d.escopoId}
-  const nx=proxUtil(add(fim,1));if(nx>cur(r))curOf[r]=nx;fimG=fim>fimG?fim:fimG;R.mov++;
+  const nx=proxUtil(add(fim,1),r);if(nx>cur(r))curOf[r]=nx;fimG=fim>fimG?fim:fimG;R.mov++;
  });
  novos.forEach(s=>{
   const r=(p.respEsc&&p.respEsc[s.id]&&byId(db.team,p.respEsc[s.id]))?p.respEsc[s.id]:resp0;
-  const hh=hOf(s.id),ini=cur(r),fim=addUteis(ini,Math.max(1,Math.ceil(hh/horasDia(r)))-1);
-  curOf[r]=proxUtil(add(fim,1));fimG=fim>fimG?fim:fimG;R.novos++;
+  const hh=hOf(s.id),ini=cur(r),fim=addUteis(ini,Math.max(1,Math.ceil(hh/horasDia(r)))-1,r);
+  curOf[r]=proxUtil(add(fim,1),r);fimG=fim>fimG?fim:fimG;R.novos++;
   db.deliv.push({id:uid(),projectId:pid,escopoId:s.id,nome:s.n,fase:s.g,inicio:ini,fim,resp:r,status:'Pendente',horas:hh});
   db.tasks.push({id:uid(),projectId:pid,titulo:'Elaborar: '+s.n,escopoId:s.id,resp:r,inicio:ini,data:fim,horas:hh,status:'A fazer'});
  });
@@ -442,13 +507,23 @@ function v_equipe(){
 }
 
 /* ============ entregáveis ============ */
+function setRespEntrega(d,r){
+ d.resp=r;
+ const p=byId(db.projects,d.projectId);if(p&&d.escopoId){p.respEsc=p.respEsc||{};if(r)p.respEsc[d.escopoId]=r;else delete p.respEsc[d.escopoId]}
+ let n=0;
+ db.tasks.forEach(t=>{
+  if(t.projectId!==d.projectId||t.status==='Concluída')return;
+  if((d.escopoId&&t.escopoId===d.escopoId)||t.titulo==='Elaborar: '+d.nome){if(t.resp!==r){t.resp=r;n++}}
+ });
+ return n;
+}
 function v_entregaveis(){
  const f=S.fDeliv;let l=db.deliv.filter(d=>(!f.proj||d.projectId===f.proj)&&(!f.st||d.status===f.st));
  l.sort((a,b)=>a.fim.localeCompare(b.fim));
  const ST=['Pendente','Em andamento','Em revisão','Entregue','Aprovado'];
  return head('Entregáveis','Etapas e produtos de cada projeto, com prazo e responsável.',
   `<select data-bind="S.fDeliv.proj" data-render aria-label="Projeto"><option value="">Todos os projetos</option>${sel(opt(db.projects),f.proj)}</select><select data-bind="S.fDeliv.st" data-render aria-label="Status"><option value="">Todos os status</option>${sel(ST.map(x=>[x,x]),f.st)}</select><button class="btn" data-act="new" data-ent="deliv">Novo entregável</button>`)+
- `<div class="card tw"><table><thead><tr><th>Entregável</th><th>Projeto</th><th>Fase</th><th>Responsável</th><th>Prazo</th><th>Status</th><th></th></tr></thead><tbody>${l.map(d=>{const late=d.fim<today&&d.status!=='Entregue'&&d.status!=='Aprovado';return `<tr><td><b>${esc(d.nome)}</b></td><td>${esc(pname(d.projectId))}</td><td>${esc(d.fase)}</td><td>${esc(tname(d.resp))}</td><td class="${late?'bad-t':''}">${dt(d.fim)}${late?' · atrasado':''}</td><td><select data-dstatus="${d.id}" aria-label="Status de ${esc(d.nome)}">${sel(ST.map(x=>[x,x]),d.status)}</select></td><td class="acts">${acts('deliv',d.id)}</td></tr>`}).join('')||`<tr><td colspan="7">${empty('Nenhum entregável neste filtro.')}</td></tr>`}</tbody></table></div>`;
+ `<div class="card tw"><table><thead><tr><th>Entregável</th><th>Projeto</th><th>Fase</th><th>Responsável</th><th>Prazo</th><th>Status</th><th></th></tr></thead><tbody>${l.map(d=>{const late=d.fim<today&&d.status!=='Entregue'&&d.status!=='Aprovado';return `<tr><td><b>${esc(d.nome)}</b></td><td>${esc(pname(d.projectId))}</td><td>${esc(d.fase)}</td><td><select data-dresp="${d.id}" aria-label="Responsável por ${esc(d.nome)}">${sel([...(byId(db.team,d.resp)?[]:[['','— Selecione —']]),...opt(db.team)],byId(db.team,d.resp)?d.resp:'')}</select></td><td class="${late?'bad-t':''}">${dt(d.fim)}${late?' · atrasado':''}</td><td><select data-dstatus="${d.id}" aria-label="Status de ${esc(d.nome)}">${sel(ST.map(x=>[x,x]),d.status)}</select></td><td class="acts">${acts('deliv',d.id)}</td></tr>`}).join('')||`<tr><td colspan="7">${empty('Nenhum entregável neste filtro.')}</td></tr>`}</tbody></table></div>`;
 }
 
 /* ============ orçamento ============ */
@@ -667,7 +742,7 @@ function kCard(t){
 }
 /* ===== predecessoras e cronograma automático ===== */
 const tEnd=t=>t.status==='Concluída'?(t.concluidaEm||t.data):(t.data<today?today:t.data);
-const tDur=t=>Math.max(1,t.dur||diasUteis(t.inicio||t.data,t.data)||1);
+const tDur=t=>Math.max(1,t.dur||diasUteis(t.inicio||t.data,t.data,t.resp)||1);
 const predsOf=t=>(t.pred||[]).map(id=>byId(db.tasks,id)).filter(Boolean);
 function descend(id){const out=new Set(),q=[id];while(q.length){const x=q.pop();db.tasks.forEach(t=>{if((t.pred||[]).includes(x)&&!out.has(t.id)){out.add(t.id);q.push(t.id)}})}return out}
 function recalcDeps(){
@@ -677,7 +752,7 @@ function recalcDeps(){
   const ps=predsOf(t);ps.forEach(go);
   if(t.auto&&ps.length&&t.status==='A fazer'){
    if(!t.dur)t.dur=tDur(t);
-   const fim=ps.map(tEnd).sort().pop(),ini=proxUtil(add(fim,1)),ter=addUteis(ini,t.dur-1);
+   const fim=ps.map(tEnd).sort().pop(),ini=proxUtil(add(fim,1),t.resp),ter=addUteis(ini,t.dur-1,t.resp);
    if(t.inicio!==ini||t.data!==ter){t.inicio=ini;t.data=ter;n++}
   }
   vis.delete(t.id);done.add(t.id);
@@ -717,6 +792,73 @@ function v_tarefas(){
 }
 
 /* ============ cronograma (gantt) ============ */
+function shadeHtml(mn,end,ppd,LW,col){
+ let out='',d=mn,run=null;
+ const close=()=>{if(run){out+=`<div class="gnu ${run.k}" style="left:${LW+diff(mn,run.a)*ppd}px;width:${run.n*ppd}px" title="${esc(run.m)}"></div>`;run=null}};
+ for(let n=0;d<end&&n<2500;n++,d=add(d,1)){
+  const i=diaInfo(d,col);
+  if(i.u){close();continue}
+  if(run&&run.k===i.k&&(i.k==='we'||run.m===i.m))run.n++;
+  else{close();run={a:d,n:1,k:i.k,m:i.m}}
+ }
+ close();return out;
+}
+const MESES=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+function calHtml(){
+ const mes=S.calMes||today.slice(0,7),first=mes+'-01',fimM=add(shiftM(first,1),-1),col=S.ganttCol,C=calData(),A=adm();
+ const nomeM=`${MESES[+mes.slice(5)-1]} de ${mes.slice(0,4)}`;
+ const ini=wstart(first),fim=add(wstart(fimM),6);
+ let cells=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'].map(x=>`<div class="ch">${x}</div>`).join('');
+ for(let d=ini;d<=fim;d=add(d,1)){
+  const i=diaInfo(d,col),out=d.slice(0,7)!==mes;
+  const fer=col?[]:db.team.filter(t=>(C.fer[t.id]||[]).some(r=>d>=r[0]&&d<=r[1]));
+  cells+=`<div class="cd ${i.k} ${out?'out':''} ${d===today?'hj':''}" title="${esc(i.m||(i.u?'Dia útil':'')+(fer.length?' · Férias: '+fer.map(t=>t.nome).join(', '):''))}">${+d.slice(8)}${i.m&&!out?`<small>${esc(i.m)}</small>`:fer.length&&!out?`<small>${fer.length} de férias</small>`:''}</div>`;
+ }
+ const totU=diasUteis(first,fimM,col),totD=+fimM.slice(8);
+ const fl=[...(db.office.calendario?.feriados||[])].sort((a,b)=>a.data.localeCompare(b.data)),vl=[...(db.office.calendario?.ferias||[])].sort((a,b)=>a.inicio.localeCompare(b.inicio));
+ const per=(a,b)=>b&&b>a?`${dt(a)} a ${dt(b)}`:dt(a);
+ const rows=[...fl.map(f=>({k:'f',id:f.id,d:f.data,tipo:f.tipo||'Dia não útil',per:per(f.data,f.ate),desc:f.nome,who:'Escritório'})),...vl.map(f=>({k:'v',id:f.id,d:f.inicio,tipo:f.teamId?'Férias':'Férias coletivas',per:per(f.inicio,f.fim),desc:f.desc||'Férias',who:f.teamId?tname(f.teamId):'Todos'}))].sort((a,b)=>a.d.localeCompare(b.d));
+ const ano=+today.slice(0,4),temAno=y=>fl.some(f=>f.data.startsWith(String(y))&&f.tipo==='Feriado nacional');
+ const rm=r=>A?`<button class="lnk bad" data-act="calrm" data-k="${r.k}" data-id="${esc(r.id)}">Remover</button>`:'';
+ return `<div class="card" style="margin-top:16px"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div><h2 style="margin:0">Calendário útil</h2><div class="sub">Os prazos calculados pelo sistema pulam fins de semana, feriados, férias e dias não úteis.${col?` Mostrando também as férias de ${esc(tname(col))}.`:' Escolha um colaborador no filtro acima para ver as férias dele.'}</div></div>
+  <div class="row"><button class="btn ghost" data-act="calnav" data-n="-1" aria-label="Mês anterior">‹</button><b style="min-width:150px;text-align:center;text-transform:capitalize">${nomeM}</b><button class="btn ghost" data-act="calnav" data-n="1" aria-label="Próximo mês">›</button><button class="lnk" data-act="calnav" data-n="0">Hoje</button></div></div>
+  <div class="split" style="margin-top:12px;align-items:start"><div><div class="cal">${cells}</div>
+   <div class="legend" style="flex-wrap:wrap"><span><b style="background:var(--surface);border:1px solid var(--line)"></b>Dia útil</span><span><b style="background:var(--mute-bg)"></b>Fim de semana</span><span><b style="background:var(--bad-bg)"></b>Feriado / não útil</span><span><b style="background:var(--warn-bg)"></b>Férias</span></div>
+   <div class="sub" style="margin-top:6px"><b>${totU}</b> dias úteis em ${nomeM} (de ${totD} dias${col?', para '+esc(tname(col)):''}).</div></div>
+  <div>${A?`<label class="chk" style="margin-bottom:10px"><input type="checkbox" data-calsab ${db.office.calSab?'checked':''}> <span>Sábado conta como dia útil</span></label>
+   <div class="row" style="flex-wrap:wrap;margin-bottom:10px">${[ano,ano+1].map(y=>`<button class="btn ghost" data-act="calimp" data-y="${y}" title="Cadastra os feriados nacionais e pontos facultativos de ${y}">Importar feriados nacionais de ${y}${temAno(y)?' ✓':''}</button>`).join('')}</div>
+   <form id="fferiado" class="card" style="background:var(--soft);margin-bottom:10px"><h3 style="margin:0 0 8px;font-size:14px">Feriado ou dia não útil</h3><div class="fgrid"><label>Data<input type="date" name="data" required value="${today}"></label><label>Até (opcional)<input type="date" name="ate"></label><label>Descrição<input name="nome" required placeholder="Ex.: Data Magna do Ceará"></label><label>Tipo<select name="tipo">${sel(['Feriado estadual/municipal','Feriado nacional','Ponto facultativo','Recesso','Dia não útil'].map(x=>[x,x]),'Feriado estadual/municipal')}</select></label></div><div class="row end"><button class="btn">Adicionar</button></div></form>
+   <form id="fferias" class="card" style="background:var(--soft)"><h3 style="margin:0 0 8px;font-size:14px">Férias ou ausência</h3><div class="fgrid"><label>Colaborador<select name="teamId">${sel([['','Todos (férias coletivas)'],...opt(db.team)],col||'')}</select></label><label>Motivo<input name="desc" value="Férias"></label><label>Início<input type="date" name="inicio" required value="${today}"></label><label>Fim<input type="date" name="fim" required value="${add(today,13)}"></label></div><div class="row end"><button class="btn">Adicionar</button></div></form>`:'<p class="sub">Somente o administrador altera o calendário.</p>'}</div></div>
+  <h3 style="margin-top:16px">Dias não úteis e férias cadastrados</h3>
+  <div class="tw"><table><thead><tr><th>Período</th><th>Descrição</th><th>Tipo</th><th>Quem</th><th></th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.per}</td><td>${esc(r.desc)}</td><td>${esc(r.tipo)}</td><td>${esc(r.who)}</td><td class="acts">${rm(r)}</td></tr>`).join('')||`<tr><td colspan="5">${empty('Nada cadastrado ainda. Importe os feriados nacionais ou cadastre os dias não úteis.')}</td></tr>`}</tbody></table></div>
+  ${A?`<div class="row" style="margin-top:10px;flex-wrap:wrap;align-items:center"><button class="btn ghost" data-act="calreprog">Reprogramar tarefas de todos os projetos com este calendário</button><span class="sub">Recalcula as datas das tarefas e entregáveis pendentes. Concluídos e entregues são mantidos.</span></div>`:''}</div>`;
+}
+function calRefresh(msg){calTouch();const n=recalcDeps();save();render();toast(msg+(n?` ${n} ${n>1?'tarefas com início automático foram recalculadas':'tarefa com início automático foi recalculada'}.`:''))}
+function addFeriado(f){
+ const fd=new FormData(f),data=fd.get('data'),ate=fd.get('ate')||'',nome=String(fd.get('nome')||'').trim();
+ if(!data||!nome){toast('Informe a data e a descrição.');return}
+ if(ate&&ate<data){toast('A data final é anterior à inicial.');return}
+ calObj().feriados.push({id:uid(),data,ate:ate&&ate>data?ate:'',nome,tipo:fd.get('tipo')||'Dia não útil'});
+ calRefresh('Dia não útil cadastrado.');
+}
+function addFerias(f){
+ const fd=new FormData(f),inicio=fd.get('inicio'),fim=fd.get('fim');
+ if(!inicio||!fim){toast('Informe o início e o fim.');return}
+ if(fim<inicio){toast('A data final é anterior à inicial.');return}
+ const tid=String(fd.get('teamId')||'');
+ calObj().ferias.push({id:uid(),teamId:tid,inicio,fim,desc:String(fd.get('desc')||'').trim()||'Férias'});
+ calRefresh(tid?`Férias de ${tname(tid)} cadastradas.`:'Férias coletivas cadastradas.');
+}
+function importarFeriados(y){
+ const c=calObj();let n=0;
+ feriadosNac(y).forEach(h=>{if(!c.feriados.some(x=>x.data===h.data&&x.nome===h.nome)){c.feriados.push({id:uid(),data:h.data,ate:'',nome:h.nome,tipo:h.tipo});n++}});
+ calRefresh(n?`${n} feriados nacionais de ${y} cadastrados. Remova os pontos facultativos que o escritório não folga e acrescente os feriados estaduais e municipais.`:`Os feriados nacionais de ${y} já estavam cadastrados.`);
+}
+function reprogramarTodos(){
+ let mov=0,novos=0;
+ db.projects.filter(p=>!['Finalizado','Recusada'].includes(p.status)&&(p.escopo||[]).length).forEach(p=>{const r=reprogramar(p.id);mov+=r.mov;novos+=r.novos});
+ save();render();toast(mov||novos?`${mov} tarefas reprogramadas${novos?' e '+novos+' novas':''} com o calendário atual.`:'Nenhum projeto com escopo para reprogramar.');
+}
 function v_gantt(){
  const col=S.ganttCol,projs=db.projects.filter(p=>!S.ganttProj||p.id===S.ganttProj).sort(cmpNome),rows=[];
  projs.forEach(p=>{
@@ -728,7 +870,7 @@ function v_gantt(){
  if(col&&!S.ganttProj){const g=db.tasks.filter(t=>!t.projectId&&t.resp===col);if(g.length){rows.push({t:'g'});g.forEach(k=>rows.push({t:'k',k}))}}
  const ctl=`<select data-bind="S.ganttCol" data-render aria-label="Colaborador"><option value="">Todos os colaboradores</option>${sel(opt(db.team),col)}</select><select data-bind="S.ganttProj" data-render aria-label="Projeto"><option value="">Todos os projetos</option>${sel(opt(db.projects),S.ganttProj)}</select>`;
  const sub0='Gráfico de Gantt: a barra escura mostra o avanço dos entregáveis; a linha vermelha marca hoje.'+(col?` Mostrando entregáveis e tarefas de ${esc(tname(col))}.`:'');
- if(!rows.length)return head('Cronograma',sub0,ctl)+`<div class="card">${empty(col?'Este colaborador não tem entregáveis nem tarefas com datas neste filtro.':'Nada para exibir.')}</div>`;
+ if(!rows.length)return head('Cronograma',sub0,ctl)+`<div class="card">${empty(col?'Este colaborador não tem entregáveis nem tarefas com datas neste filtro.':'Nada para exibir.')}</div>`+calHtml();
  const all=[today];rows.forEach(r=>{if(r.t==='p')all.push(r.p.inicio,r.p.fim);else if(r.t==='d')all.push(r.d.inicio,r.d.fim);else if(r.t==='k')all.push(r.k.inicio||r.k.data,r.k.data)});
  const mn=all.reduce((a,b)=>a<b?a:b).slice(0,7)+'-01',mx=all.reduce((a,b)=>a>b?a:b);
  const end=shiftM(mx,1),ppd=3.2,W=diff(mn,end)*ppd,LW=250;
@@ -744,11 +886,73 @@ function v_gantt(){
   return `<div class="gr d"><div class="gl" title="${esc(k.titulo)}">Tarefa: ${esc(k.titulo)}</div><div class="gt" style="width:${W}px">${bar(k.inicio||k.data,k.data,late?'bad':C[k.status]||'',k.titulo)}</div></div>`;
  }).join('');
  return head('Cronograma',sub0,ctl)+
- `<div class="gscroll" id="gsc"><div class="gantt" style="width:${LW+W}px"><div class="gr hd"><div class="gl">Projeto / entregável</div><div class="gt" style="width:${W}px">${months}</div></div>${R}<div class="gtoday" style="left:${LW+diff(mn,today)*ppd}px"></div></div></div>
- <div class="legend"><span><b style="background:var(--accent)"></b>Em andamento</span><span><b style="background:var(--good)"></b>Concluído</span><span><b style="background:var(--warn)"></b>Em revisão</span><span><b style="background:var(--bar-mute)"></b>Pendente</span><span><b style="background:var(--bad)"></b>Atrasado</span></div>`;
+ `<div class="gscroll" id="gsc"><div class="gantt" style="width:${LW+W}px">${shadeHtml(mn,end,ppd,LW,col)}<div class="gr hd"><div class="gl">Projeto / entregável</div><div class="gt" style="width:${W}px">${months}</div></div>${R}<div class="gtoday" style="left:${LW+diff(mn,today)*ppd}px"></div></div></div>
+ <div class="legend"><span><b style="background:rgba(120,130,140,.35)"></b>Fim de semana</span><span><b style="background:rgba(184,58,45,.4)"></b>Feriado / não útil</span><span><b style="background:rgba(224,165,58,.5)"></b>Férias</span><span><b style="background:var(--accent)"></b>Em andamento</span><span><b style="background:var(--good)"></b>Concluído</span><span><b style="background:var(--warn)"></b>Em revisão</span><span><b style="background:var(--bar-mute)"></b>Pendente</span><span><b style="background:var(--bad)"></b>Atrasado</span></div>`+calHtml();
 }
 
 /* ============ financeiro ============ */
+/* ===== folha de pagamento em lançamentos separados ===== */
+function SOCIO(t){return /s[óo]cio|pr[óo]-?labore/i.test(t.regime||'')}
+function folhaParts(T=db.team){
+ const r2=x=>Math.round(x*100)/100;
+ return [
+  {k:'pl',desc:'Pró-labore',v:r2(sum(T.filter(SOCIO),t=>num0(t.base))),dia:5},
+  {k:'sal',desc:'Salários e remunerações',v:r2(sum(T.filter(t=>!SOCIO(t)),t=>num0(t.base))),dia:5},
+  {k:'enc',desc:'Encargos e provisões',v:r2(sum(T,t=>num0(t.base)*(num0(t.encargos)+num0(t.provisoes))/100)),dia:20},
+  {k:'ben',desc:'Benefícios e outras despesas',v:r2(sum(T,t=>num0(t.ajuda)+num0(t.vt)+num0(t.va)+num0(t.saude)+num0(t.outros))),dia:5}
+ ];
+}
+function diaVenc(dia){const d=today.slice(0,8)+String(dia).padStart(2,'0');return d>=today?d:addMes(d,1)}
+function folhaHint(){
+ const f=$('#ffolha'),h=$('#fhfolha');if(!f||!h)return;
+ const n=Math.max(1,Math.floor(+f.elements.nrep.value)||1),rec=f.elements.freq.value==='recorrente';
+ let t=0;folhaParts().filter(p=>p.v>0).forEach(p=>{if(f.elements['i_'+p.k].checked)t+=(parseFloat(f.elements['v_'+p.k].value)||0)});
+ h.innerHTML=`Total por mês: <b>${brl(t)}</b>${rec?` · ${n} ${n>1?'meses':'mês'}: <b>${brl(t*n)}</b>`:''}`;
+}
+function openFolha(){
+ const P=folhaParts().filter(p=>p.v>0);
+ if(!P.length){toast('Cadastre colaboradores com salário ou pró-labore na aba Equipe antes de lançar a folha.');return}
+ $('#modal').innerHTML=`<form id="ffolha" class="card modal"><h2>Lançar folha no financeiro</h2>
+  <p class="sub">Cada parte vira um lançamento separado, com valor e vencimento próprios. Os valores vêm da aba Equipe e podem ser ajustados.</p>
+  <div style="display:grid;gap:8px">${P.map(p=>`<div class="chk" style="display:grid;grid-template-columns:auto minmax(140px,1fr) 130px 150px;gap:10px;align-items:center"><input type="checkbox" name="i_${p.k}" checked aria-label="Lançar ${p.desc}"><b style="font-weight:600">${p.desc}</b><input type="number" step="any" min="0" name="v_${p.k}" value="${p.v}" aria-label="Valor de ${p.desc}"><input type="date" name="d_${p.k}" value="${diaVenc(p.dia)}" required aria-label="Vencimento de ${p.desc}"></div>`).join('')}</div>
+  <div class="fgrid" style="margin-top:12px"><label>Frequência<select name="freq">${sel([['unico','Só este mês'],['recorrente','Recorrente (todo mês)']],'unico')}</select></label><label>Quantidade de meses<input type="number" name="nrep" min="1" max="60" step="1" value="12"></label></div>
+  <p class="sub" id="fhfolha" style="margin-top:10px"></p>
+  <div class="row end"><button type="button" class="btn ghost" data-act="close">Cancelar</button><button class="btn">Lançar</button></div></form>`;
+ $('#modal').hidden=false;
+ const f=$('#ffolha'),sync=()=>{f.elements.nrep.closest('label').style.display=f.elements.freq.value==='recorrente'?'':'none';folhaHint()};
+ f.addEventListener('input',sync);f.addEventListener('change',sync);sync();
+}
+function lancarFolha(f){
+ const P=folhaParts().filter(p=>p.v>0),fq=f.elements.freq.value,nq=fq==='recorrente'?Math.max(1,Math.floor(+f.elements.nrep.value)||1):1;
+ let n=0,tot=0;const out=[];
+ P.forEach(p=>{
+  if(!f.elements['i_'+p.k].checked)return;
+  const v=Math.round((parseFloat(f.elements['v_'+p.k].value)||0)*100)/100,d=f.elements['d_'+p.k].value;
+  if(!(v>0)||!d)return;
+  const L=gerarSerie({tipo:'pagar',desc:p.desc,projectId:'',valor:v,venc:d,pago:false,freq:fq,nrep:nq});
+  L.forEach(x=>{x.cat='folha'});out.push(...L);n++;tot+=v;
+ });
+ if(!n){toast('Marque ao menos uma parte da folha com valor e vencimento.');return}
+ db.finance.push(...out);save();closeForm();render();
+ toast(`${n} ${n>1?'lançamentos':'lançamento'} de folha ${n>1?'criados':'criado'}${nq>1?' por '+nq+' meses':''}: ${brl(tot)} por mês.`);
+}
+function separarFolha(id){
+ const x=byId(db.finance,id);if(!x)return;
+ const P=folhaParts().filter(p=>p.v>0),base=sum(P,p=>p.v);
+ if(!base){toast('Cadastre os custos dos colaboradores na aba Equipe para separar a folha.');return}
+ const alvo=[x,...(x.serie?db.finance.filter(y=>y.serie===x.serie&&y.id!==x.id&&y.venc>x.venc&&!y.pago&&y.desc==='Folha de pagamento'&&!y.cat):[])];
+ const ids=new Set(alvo.map(y=>y.id)),se={};P.forEach(p=>{se[p.k]=uid()});
+ const novos=[];
+ alvo.forEach(r=>{
+  const tc=Math.round(num0(r.valor)*100);let acum=0;
+  P.forEach((p,i)=>{
+   const c=i===P.length-1?tc-acum:Math.round(tc*p.v/base);acum+=c;
+   novos.push({id:uid(),tipo:'pagar',desc:p.desc,projectId:r.projectId||'',valor:c/100,venc:r.venc,pago:!!r.pago,cat:'folha',serie:se[p.k],...(alvo.length>1?{rec:'recorrente'}:{})});
+  });
+ });
+ db.finance=db.finance.filter(y=>!ids.has(y.id));db.finance.push(...novos);save();render();
+ toast(`${alvo.length>1?alvo.length+' lançamentos de folha foram separados':'Folha separada'} em ${P.map(p=>p.desc.toLowerCase()).join(', ')}, na proporção dos custos atuais da equipe.`);
+}
 function v_financeiro(){
  const f=S.fFin,B=db.finance.filter(x=>!f.mes||x.venc.startsWith(f.mes)),ab=B.filter(x=>!x.pago);
  const rec=sum(ab.filter(x=>x.tipo==='receber'),x=>+x.valor),pag=sum(ab.filter(x=>x.tipo==='pagar'),x=>+x.valor),atr=sum(ab.filter(x=>x.venc<today),x=>+x.valor);
@@ -759,12 +963,12 @@ function v_financeiro(){
  const RR=B.filter(x=>x.tipo==='receber'),PP=B.filter(x=>x.tipo==='pagar'),tr=sum(RR,x=>+x.valor),tp=sum(PP,x=>+x.valor),rr=sum(RR.filter(x=>x.pago),x=>+x.valor),pp=sum(PP.filter(x=>x.pago),x=>+x.valor);
  const data=ms.map(m=>({m,r:sum(db.finance.filter(x=>x.tipo==='receber'&&x.venc.startsWith(m)),x=>+x.valor),p:sum(db.finance.filter(x=>x.tipo==='pagar'&&x.venc.startsWith(m)),x=>+x.valor)}));
  const mx=Math.max(1,...data.flatMap(d=>[d.r,d.p])),k=v=>v>=1000?Math.round(v/1000)+' mil':String(Math.round(v));
- return head('Financeiro','Contas a receber e a pagar, com vencimentos.',`<button class="btn" data-act="new" data-ent="finance">Novo lançamento</button>`)+
+ return head('Financeiro','Contas a receber e a pagar, com vencimentos.',`<button class="btn ghost" data-act="folha">Lançar folha</button><button class="btn" data-act="new" data-ent="finance">Novo lançamento</button>`)+
  `<div class="grid g4"><div class="tile"><span>A receber (aberto)</span><b class="good-t">${brl(rec)}</b></div><div class="tile"><span>A pagar (aberto)</span><b>${brl(pag)}</b></div><div class="tile"><span>Saldo previsto</span><b class="${rec-pag<0?'bad-t':''}">${brl(rec-pag)}</b></div><div class="tile"><span>Em atraso</span><b class="${atr?'bad-t':''}">${brl(atr)}</b></div></div>
  <div class="card" style="margin-top:16px"><h2>Fluxo por mês de vencimento</h2><div class="bars">${data.map(d=>`<div><div class="bp"><i class="r" style="height:${d.r/mx*100}%" title="Receber ${brl(d.r)}"></i><i class="p" style="height:${d.p/mx*100}%" title="Pagar ${brl(d.p)}"></i></div><small>${new Date(d.m+'-01T12:00:00').toLocaleDateString('pt-BR',{month:'short'})}<br>${k(d.r)} / ${k(d.p)}</small></div>`).join('')}</div><div class="legend"><span><b style="background:var(--good)"></b>A receber</span><span><b style="background:var(--warn)"></b>A pagar</span></div></div>
  <div class="card" style="margin-top:16px"><div class="row" style="margin-bottom:10px;flex-wrap:wrap"><button class="btn ghost" data-act="finmes" data-d="-1" aria-label="Mês anterior" ${f.mes?'':'disabled'}>‹</button><select data-bind="S.fFin.mes" data-render aria-label="Mês"><option value="">Todos os meses</option>${sel(mesesTodos.map(m=>[m,nomeMes(m)]),f.mes)}</select><button class="btn ghost" data-act="finmes" data-d="1" aria-label="Próximo mês" ${f.mes?'':'disabled'}>›</button><button class="lnk" data-act="finmes" data-d="0">Mês atual</button><select data-bind="S.fFin.tipo" data-render aria-label="Tipo"><option value="">Receber e pagar</option>${sel([['receber','Só receber'],['pagar','Só pagar']],f.tipo)}</select><select data-bind="S.fFin.st" data-render aria-label="Situação">${sel([['abertos','Em aberto'],['pagos','Quitados'],['todos','Todos']],f.st)}</select></div>
  <div class="sub" style="margin-bottom:10px"><b>${f.mes?nomeMes(f.mes):'Todos os meses'}</b> · Receitas ${brl(tr)} (recebido ${brl(rr)}) · Despesas ${brl(tp)} (pago ${brl(pp)}) · Saldo do período <b class="${tr-tp<0?'bad-t':''}">${brl(tr-tp)}</b></div>
- <div class="tw"><table><thead><tr><th>Vencimento</th><th>Descrição</th><th>Projeto</th><th>Situação</th><th class="n">Valor</th><th></th></tr></thead><tbody>${l.map(x=>`<tr><td>${dt(x.venc)}</td><td>${x.tipo==='receber'?'<span class="good-t">↓</span>':'<span class="sub">↑</span>'} ${esc(x.desc)}</td><td>${esc(pname(x.projectId))}</td><td>${pill(finSt(x))}</td><td class="n">${x.tipo==='pagar'?'−':''}${brl(x.valor)}</td><td class="acts"><button class="lnk" data-act="pay" data-id="${x.id}">${x.pago?'Reabrir':x.tipo==='receber'?'Marcar recebido':'Marcar pago'}</button>${acts('finance',x.id)}${x.serie&&db.finance.some(y=>y.serie===x.serie&&y.venc>x.venc)?`<button class="lnk bad" data-act="delseg" data-id="${x.id}">Excluir este e seguintes</button>`:''}</td></tr>`).join('')||`<tr><td colspan="6">${empty('Nenhum lançamento neste filtro.')}</td></tr>`}</tbody></table></div></div>`;
+ <div class="tw"><table><thead><tr><th>Vencimento</th><th>Descrição</th><th>Projeto</th><th>Situação</th><th class="n">Valor</th><th></th></tr></thead><tbody>${l.map(x=>`<tr><td>${dt(x.venc)}</td><td>${x.tipo==='receber'?'<span class="good-t">↓</span>':'<span class="sub">↑</span>'} ${esc(x.desc)}</td><td>${esc(pname(x.projectId))}</td><td>${pill(finSt(x))}</td><td class="n">${x.tipo==='pagar'?'−':''}${brl(x.valor)}</td><td class="acts">${x.desc==='Folha de pagamento'&&!x.cat?`<button class="lnk" data-act="folhasep" data-id="${x.id}" title="Divide este lançamento em pró-labore, salários, encargos e benefícios">Separar folha</button>`:''}<button class="lnk" data-act="pay" data-id="${x.id}">${x.pago?'Reabrir':x.tipo==='receber'?'Marcar recebido':'Marcar pago'}</button>${acts('finance',x.id)}${x.serie&&db.finance.some(y=>y.serie===x.serie&&y.venc>x.venc)?`<button class="lnk bad" data-act="delseg" data-id="${x.id}">Excluir este e seguintes</button>`:''}</td></tr>`).join('')||`<tr><td colspan="6">${empty('Nenhum lançamento neste filtro.')}</td></tr>`}</tbody></table></div></div>`;
 }
 
 /* ============ horas ============ */
@@ -943,7 +1147,7 @@ function projSync(t){
 function taskFormSync(name){
  const f=$('#f'),el=$('#kprev');if(!f||!f.elements||!el)return;
  let ini;const g=n=>f.elements[n],resp=g('resp').value,hh=parseFloat(g('horas').value)||0;ini=g('inicio').value;
- if(['inicio','horas','resp'].includes(name)&&hh>0&&ini)g('data').value=addUteis(ini,Math.max(1,Math.ceil(hh/horasDia(resp)))-1);
+ if(['inicio','horas','resp'].includes(name)&&hh>0&&ini)g('data').value=addUteis(ini,Math.max(1,Math.ceil(hh/horasDia(resp)))-1,resp);
  {
   const dep=$('#kdep');
   if(name==='pred')FORM.pred=[...f.querySelectorAll('[name=pred]:checked')].map(x=>x.value);
@@ -955,8 +1159,8 @@ function taskFormSync(name){
   if(use){
    const ps=ck.map(id=>byId(db.tasks,id)).filter(Boolean),fimP=ps.map(tEnd).sort().pop();
    if(fimP){
-    const dur=(['horas','resp'].includes(name)&&hh>0)?Math.max(1,Math.ceil(hh/horasDia(resp))):Math.max(1,diasUteis(g('inicio').value||fimP,g('data').value||fimP));
-    const ni=proxUtil(add(fimP,1));g('inicio').value=ni;g('data').value=addUteis(ni,dur-1);ini=ni;
+    const dur=(['horas','resp'].includes(name)&&hh>0)?Math.max(1,Math.ceil(hh/horasDia(resp))):Math.max(1,diasUteis(g('inicio').value||fimP,g('data').value||fimP,resp));
+    const ni=proxUtil(add(fimP,1),resp);g('inicio').value=ni;g('data').value=addUteis(ni,dur-1,resp);ini=ni;
     if(info)info.textContent=`Início calculado: ${dt(ni)}, o dia útil seguinte ao término da predecessora (${dt(fimP)}). O cronograma se ajusta sozinho conforme as predecessoras forem concluídas.`;
    }
   }else if(info)info.textContent='';
@@ -964,7 +1168,7 @@ function taskFormSync(name){
  const fim=g('data').value;
  if(!ini||!fim){el.innerHTML='<span class="sub">Informe início e término previstos.</span>';return}
  const {cap,plan}=cargaPrev(resp,ini,fim,FORM&&FORM.id),tot=plan+hh,pc=cap?tot/cap:0;
- el.innerHTML=`<div class="sub" style="margin-bottom:6px">Capacidade de ${esc(tname(resp))} de ${dt(ini)} a ${dt(fim)}: ${diasUteis(ini,fim)} dias úteis × ${nf(horasDia(resp))} h por dia</div><div class="mrow"><div class="meter"><i class="${pc>1?'bad':pc>.85?'warn':''}" style="width:${Math.min(100,pc*100)}%"></i></div><span>${Math.round(pc*100)}%</span></div><div class="sub" style="margin-top:4px">${nf(plan)} h já previstas em outras tarefas + ${nf(hh)} h desta = ${nf(tot)} h de ${nf(cap)} h${pc>1?' · acima da capacidade':''}</div>`;
+ el.innerHTML=`<div class="sub" style="margin-bottom:6px">Capacidade de ${esc(tname(resp))} de ${dt(ini)} a ${dt(fim)}: ${diasUteis(ini,fim,resp)} dias úteis × ${nf(horasDia(resp))} h por dia</div><div class="mrow"><div class="meter"><i class="${pc>1?'bad':pc>.85?'warn':''}" style="width:${Math.min(100,pc*100)}%"></i></div><span>${Math.round(pc*100)}%</span></div><div class="sub" style="margin-top:4px">${nf(plan)} h já previstas em outras tarefas + ${nf(hh)} h desta = ${nf(tot)} h de ${nf(cap)} h${pc>1?' · acima da capacidade':''}</div>`;
 }
 function finSync(t){
  const f=$('#f');if(!f)return;
@@ -995,7 +1199,7 @@ function saveForm(fd){
  if(FORM.ent==='tasks'&&v.data<v.inicio)v.data=v.inicio;
  if(['clients','projects','team'].includes(FORM.ent)&&v.nome!==undefined)v.nome=limpaNome(v.nome);
  if(FORM.ent==='tasks'&&v.titulo!==undefined)v.titulo=limpaNome(v.titulo,true);
- if(FORM.ent==='tasks'){v.pred=fd.getAll('pred');v.auto=!!fd.get('auto')&&v.pred.length>0;v.dur=Math.max(1,diasUteis(v.inicio,v.data))}
+ if(FORM.ent==='tasks'){v.pred=fd.getAll('pred');v.auto=!!fd.get('auto')&&v.pred.length>0;v.dur=Math.max(1,diasUteis(v.inicio,v.data,v.resp))}
  if(FORM.ent==='finance'){
   const fq=v.freq,nq=v.nrep;delete v.freq;delete v.nrep;
   if(FORM.id&&fd.get('seg')){
@@ -1006,8 +1210,9 @@ function saveForm(fd){
   }
   if(!FORM.id){const L=gerarSerie({...v,freq:fq,nrep:nq});db.finance.push(...L);save();closeForm();render();toast(L.length>1?`${L.length} lançamentos criados.`:'Salvo.');return}
  }
- if(FORM.id)Object.assign(byId(db[FORM.ent],FORM.id),v);else db[FORM.ent].push({id:uid(),...(E.def?E.def():{}),...v});
- let msg='Salvo.';if(FORM.ent==='tasks'){const t=FORM.id?byId(db.tasks,FORM.id):db.tasks[db.tasks.length-1];const m=t&&taskEffects(t);if(m)msg='Salvo. '+m}
+ let respMsg='';
+ if(FORM.id){const o0=byId(db[FORM.ent],FORM.id),r0=o0.resp;Object.assign(o0,v);if(FORM.ent==='deliv'&&v.resp&&v.resp!==r0){const n=setRespEntrega(o0,v.resp);respMsg=n?` ${n} ${n>1?'tarefas atualizadas':'tarefa atualizada'} com o novo responsável.`:''}}else db[FORM.ent].push({id:uid(),...(E.def?E.def():{}),...v});
+ let msg='Salvo.'+respMsg;if(FORM.ent==='tasks'){const t=FORM.id?byId(db.tasks,FORM.id):db.tasks[db.tasks.length-1];const m=t&&taskEffects(t);if(m)msg='Salvo. '+m}
  save();closeForm();render();toast(msg);
 }
 const addMes=(d,n)=>{const [y,m,dd]=d.split('-').map(Number),t=new Date(y,m-1+n,1,12),ult=new Date(t.getFullYear(),t.getMonth()+1,0,12).getDate();return iso(new Date(t.getFullYear(),t.getMonth(),Math.min(dd,ult),12))};
@@ -1069,12 +1274,17 @@ document.addEventListener('change',e=>{
  bind(e,false);formSync(e);const t=e.target;
  if(t.dataset.loadproj!==undefined){S.calc.projId=t.value;const p=byId(db.projects,t.value);if(p)loadProjToCalc(p);render()}
  if(t.dataset.dstatus){byId(db.deliv,t.dataset.dstatus).status=t.value;save();toast('Status atualizado.')}
+ if(t.dataset.dresp){const d=byId(db.deliv,t.dataset.dresp);if(d&&t.value){const n=setRespEntrega(d,t.value);save();render();toast(`Responsável: ${tname(t.value)}. ${n?n+(n>1?' tarefas atualizadas':' tarefa atualizada')+' com o mesmo responsável.':'Nenhuma tarefa pendente ligada a este entregável.'}`)}}
+ if(t.dataset.calsab!==undefined){db.office.calSab=!!t.checked;calTouch();const n=recalcDeps();save();render();toast('Calendário atualizado.'+(n?` ${n} tarefas com início automático foram recalculadas.`:''))}
  if(t.dataset.bkfile!==undefined){lerBackup(t.files&&t.files[0]);t.value=''}
  if(t.dataset.tdone){const k=byId(db.tasks,t.dataset.tdone);k.status=t.checked?'Concluída':'A fazer';const m=taskEffects(k);save();render();if(m)toast(m)}
 });
 document.addEventListener('submit',e=>{
  e.preventDefault();const f=e.target,fid=f.getAttribute?f.getAttribute('id'):f.id;
  if(fid==='f')saveForm(new FormData(f));
+ if(fid==='fferiado')addFeriado(f);
+ if(fid==='fferias')addFerias(f);
+ if(fid==='ffolha')lancarFolha(f);
  if(typeof B2FORMS!=='undefined'&&B2FORMS[fid])B2FORMS[fid](f);
  if(fid==='qh'){const fd=new FormData(f),tid=adm()?fd.get('teamId'):meTeam();if(!tid){toast('Seu acesso não está vinculado a um colaborador. Peça ao administrador para vincular.');return}db.hours.push({id:uid(),projectId:fd.get('projectId'),teamId:tid,data:fd.get('data'),horas:parseFloat(fd.get('horas'))||0,desc:fd.get('desc')||''});save();render();toast('Horas registradas.')}
 });
@@ -1122,7 +1332,12 @@ document.addEventListener('click',e=>{
   const r=reprogramar(D.id);save();render();
   toast(r.mov||r.novos?`${r.mov} reprogramadas${r.novos?' e '+r.novos+' novas':''}. Concluídas e entregues foram mantidas.${r.atraso?' O cronograma passa do prazo do projeto em '+r.atraso+' dias.':''}`:'Nada para reprogramar. Marque o escopo e use “Gerar entregáveis e tarefas” antes.');
  }
- else if(a==='folha'){const tot=Math.round(sum(db.team,custoMes)*100)/100,m0=today.slice(0,7)+'-05',venc=m0>today?m0:add(shiftM(today,1),4);db.finance.push({id:uid(),tipo:'pagar',desc:'Folha de pagamento',projectId:'',valor:tot,venc,pago:false});save();toast(`Folha de ${brl(tot)} lançada no Financeiro para ${dt(venc)}.`)}
+ else if(a==='calnav'){const n=+D.n,m=S.calMes||today.slice(0,7);S.calMes=n===0?today.slice(0,7):shiftM(m+'-01',n).slice(0,7);render()}
+ else if(a==='calimp')importarFeriados(+D.y)
+ else if(a==='calrm'){const c=calObj(),k=D.k==='f'?'feriados':'ferias';c[k]=c[k].filter(x=>x.id!==D.id);calRefresh('Removido do calendário.')}
+ else if(a==='calreprog'){if(!b.dataset.armed){b.dataset.armed='1';b.textContent='Confirmar reprogramação';b.classList.add('armed');setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.classList.remove('armed');b.textContent='Reprogramar tarefas de todos os projetos com este calendário'}},3500);return}reprogramarTodos()}
+ else if(a==='folha')openFolha()
+ else if(a==='folhasep'){if(!b.dataset.armed){b.dataset.armed='1';b.dataset.lbl=b.textContent;b.textContent='Confirmar';b.classList.add('armed');setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.classList.remove('armed');b.textContent=b.dataset.lbl}},3000);return}separarFolha(D.id)}
  else if(a==='copy'){
   try{navigator.clipboard.writeText(docText()).then(()=>toast('Texto copiado.'),()=>toast('Não foi possível copiar. Selecione o texto e use Ctrl+C.'))}
   catch(err){toast('Não foi possível copiar. Selecione o texto e use Ctrl+C.')}
